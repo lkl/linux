@@ -32,6 +32,10 @@ lklfuse_basic()
     lkl_test_cmd touch $dir/a
     lkl_test_cmd test -e $dir/a
     lkl_test_cmd rm $dir/a
+    lkl_test_cmd "printf first > $dir/a"
+    lkl_test_cmd "printf second >> $dir/a"
+    lkl_test_cmd "test \"\$(cat $dir/a)\" = firstsecond"
+    lkl_test_cmd rm $dir/a
     lkl_test_cmd mkdir $dir/a
     lkl_test_cmd test -d $dir/a
     lkl_test_cmd rmdir $dir/a
