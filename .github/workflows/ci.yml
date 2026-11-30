@@ -72,6 +72,8 @@ jobs:
           update: true
           install: >-
             base-devel
+            flex
+            bison
             gcc
             git
             bc
