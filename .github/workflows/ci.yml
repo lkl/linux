@@ -36,14 +36,14 @@ jobs:
             shell: msys2 {0}
           - displayTargetName: freebsd
             os: unix
-            runs_on: ubuntu-22.04
+            runs_on: ubuntu-24.04
             shell: bash
             build_options: "LLVM=1 CROSS_COMPILE=x86_64-unknown-freebsd SYSROOT=~/freebsd-sysroot"
             make_sysroot: "./tools/lkl/scripts/freebsd-make-sysroot.sh"
             run_qemu: true
           - displayTargetName: fuzzers
             os: unix
-            runs_on: ubuntu-22.04
+            runs_on: ubuntu-24.04
             shell: bash
             build_options: "LKL_FUZZING=1 MMU=1 fuzzers"
 
