@@ -73,6 +73,7 @@ SECTIONS
 
 	/DISCARD/ : {
 		*(.export_symbol)
+		*(.modinfo)
 	}
 
 	// Don't include DISCARDS section to build the target with code coverage.
