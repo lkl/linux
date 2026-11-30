@@ -40,12 +40,12 @@ include scripts/Kbuild.include
 
 LKL_FUZZING_LDS := arch/lkl/kernel/vmlinux-fuzzing-postlink.lds
 
-.PHONY: vmlinux
-vmlinux: $(LKL_FUZZING_LDS)
+.PHONY: vmlinux.unstripped
+vmlinux.unstripped: $(LKL_FUZZING_LDS)
 	$(OBJCOPY) --remove-section=.group $@ $@.no_groups
 	$(LD) -r --build-id=sha1 -o $@ -T $< $@.no_groups
 
-clean: ; rm -rf $(LKL_FUZZING_LDS) vmlinux.no_groups
+clean: ; rm -rf $(LKL_FUZZING_LDS) vmlinux.unstripped.no_groups
 else # LKL_FUZZING
 clean: ;
 endif # LKL_FUZZING
