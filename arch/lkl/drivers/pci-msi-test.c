@@ -168,10 +168,10 @@ static void lkl_pci_msi_test_suite_exit(struct kunit *test)
 	struct lkl_pci_msi_test_ctx *ctx = test->priv;
 
 	if (ctx->pdev.dev.msi.data) {
-		msi_lock_descs(&ctx->pdev.dev);
-		arch_teardown_msi_irqs(&ctx->pdev);
-		msi_free_msi_descs(&ctx->pdev.dev);
-		msi_unlock_descs(&ctx->pdev.dev);
+		scoped_guard(msi_descs_lock, &ctx->pdev.dev) {
+			arch_teardown_msi_irqs(&ctx->pdev);
+			msi_free_msi_descs(&ctx->pdev.dev);
+		}
 	}
 
 	if (ctx->dev_added)
@@ -218,7 +218,7 @@ static void lkl_pci_msi_allocates_contiguous_irqs(struct kunit *test)
 	u16 control;
 	int ret, i, base;
 
-	msi_lock_descs(&ctx->pdev.dev);
+	guard(msi_descs_lock)(&ctx->pdev.dev);
 	lkl_pci_msi_insert_desc(test, ctx, 0, 4, false);
 
 	ret = arch_setup_msi_irqs(&ctx->pdev, 4, PCI_CAP_ID_MSI);
@@ -251,7 +251,6 @@ static void lkl_pci_msi_allocates_contiguous_irqs(struct kunit *test)
 		KUNIT_EXPECT_NULL(test, irq_get_msi_desc(base + i));
 
 	msi_free_msi_descs(&ctx->pdev.dev);
-	msi_unlock_descs(&ctx->pdev.dev);
 }
 
 static void lkl_pci_msix_preserves_vector_indexes(struct kunit *test)
@@ -260,7 +259,7 @@ static void lkl_pci_msix_preserves_vector_indexes(struct kunit *test)
 	struct msi_desc *desc0, *desc2, *desc5;
 	int ret, irq0, irq2, irq5;
 
-	msi_lock_descs(&ctx->pdev.dev);
+	guard(msi_descs_lock)(&ctx->pdev.dev);
 	lkl_pci_msi_insert_desc(test, ctx, 0, 1, true);
 	lkl_pci_msi_insert_desc(test, ctx, 2, 1, true);
 	lkl_pci_msi_insert_desc(test, ctx, 5, 1, true);
@@ -302,7 +301,6 @@ static void lkl_pci_msix_preserves_vector_indexes(struct kunit *test)
 	KUNIT_EXPECT_NULL(test, irq_get_msi_desc(irq5));
 
 	msi_free_msi_descs(&ctx->pdev.dev);
-	msi_unlock_descs(&ctx->pdev.dev);
 }
 
 static void lkl_pci_msi_failure_unwinds_associations(struct kunit *test)
@@ -313,7 +311,7 @@ static void lkl_pci_msi_failure_unwinds_associations(struct kunit *test)
 
 	ctx->fail_msi_init = -EIO;
 
-	msi_lock_descs(&ctx->pdev.dev);
+	guard(msi_descs_lock)(&ctx->pdev.dev);
 	lkl_pci_msi_insert_desc(test, ctx, 0, 1, true);
 	lkl_pci_msi_insert_desc(test, ctx, 1, 1, true);
 
@@ -330,7 +328,6 @@ static void lkl_pci_msi_failure_unwinds_associations(struct kunit *test)
 		KUNIT_EXPECT_NULL(test, irq_get_msi_desc(ctx->last_irqs[1]));
 
 	msi_free_msi_descs(&ctx->pdev.dev);
-	msi_unlock_descs(&ctx->pdev.dev);
 }
 
 static struct kunit_case lkl_pci_msi_test_cases[] = {

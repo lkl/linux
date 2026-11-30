@@ -40,6 +40,12 @@ KBUILD_CFLAGS += -g
 # Enabling libfuzzer instrumentation
 KBUILD_CFLAGS += -fsanitize=fuzzer-no-link
 
+# KASAN does not implement C++ dynamic initialization-order checking, which
+# Clang 21+ emits for SanitizerCoverage constructors.
+ifdef CONFIG_KASAN
+KBUILD_CFLAGS += -mllvm -asan-initialization-order=0
+endif
+
 KEEP_EH_FRAMES := true
 endif
 

@@ -6,8 +6,6 @@
 #include "iomem.h"
 #include "jmp_buf.h"
 
-#define DIFF_1601_TO_1970_IN_100NS (11644473600L * 10000000L)
-
 struct lkl_mutex {
 	int recursive;
 	HANDLE handle;
@@ -157,23 +155,18 @@ static void *tls_get(struct lkl_tls_key *key)
 }
 
 
-/*
- * With 64 bits, we can cover about 583 years at a nanosecond resolution.
- * Windows counts time from 1601 so we do have about 100 years before we
- * overflow.
- */
 static unsigned long long time_ns(void)
 {
-	SYSTEMTIME st;
-	FILETIME ft;
-	ULARGE_INTEGER uli;
+	LARGE_INTEGER freq, now;
+	unsigned long long counts, f;
 
-	GetSystemTime(&st);
-	SystemTimeToFileTime(&st, &ft);
-	uli.LowPart = ft.dwLowDateTime;
-	uli.HighPart = ft.dwHighDateTime;
+	QueryPerformanceFrequency(&freq);
+	QueryPerformanceCounter(&now);
+	counts = now.QuadPart;
+	f = freq.QuadPart;
 
-	return (uli.QuadPart - DIFF_1601_TO_1970_IN_100NS) * 100;
+	return (counts / f) * 1000000000ULL +
+	       (counts % f) * 1000000000ULL / f;
 }
 
 struct timer {
@@ -212,9 +205,13 @@ static int timer_set_oneshot(void *timer, unsigned long ns)
 {
 	struct timer *t = (struct timer *)timer;
 	HANDLE tmp;
+	unsigned long ms = ns / 1000000 + !!(ns % 1000000);
+
+	if (ms >= INFINITE)
+		ms = INFINITE - 1;
 
 	return !CreateTimerQueueTimer(&tmp, t->queue, timer_callback, t,
-				      ns / 1000000, 0, 0);
+				      ms, 0, 0);
 }
 
 static void timer_free(void *timer)
