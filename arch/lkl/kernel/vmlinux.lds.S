@@ -72,14 +72,17 @@ SECTIONS
 	DWARF_DEBUG
 
 	/DISCARD/ : {
-		*(.export_symbol)
 		*(.modinfo)
-	}
-
-	// Don't include DISCARDS section to build the target with code coverage.
 #if !defined(CONFIG_LKL_FUZZING)
-	DISCARDS
-#endif // !defined(CONFIG_LKL_FUZZING)
+		EXIT_DISCARDS
+		EXIT_CALL
+#else
+		/* Preserve sanitizer sections needed for fuzzing. */
+#undef SANITIZER_DISCARDS
+#define SANITIZER_DISCARDS
+#endif
+		COMMON_DISCARDS
+	}
 }
 
 #endif // !defined(CONFIG_LKL_FUZZING) || defined(LKL_FUZZING_POSTLINK)
