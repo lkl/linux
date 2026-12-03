@@ -264,7 +264,12 @@ static int lklfuse_open3(const char *path, bool create, mode_t mode,
 	if ((fi->flags & O_ACCMODE) == O_RDONLY)
 		flags = LKL_O_RDONLY;
 	else if ((fi->flags & O_ACCMODE) == O_WRONLY)
+#ifdef __FreeBSD__
+		/* FreeBSD reads the block before a partial write */
+		flags = LKL_O_RDWR;
+#else
 		flags = LKL_O_WRONLY;
+#endif
 	else if ((fi->flags & O_ACCMODE) == O_RDWR)
 		flags = LKL_O_RDWR;
 	else
