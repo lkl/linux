@@ -526,13 +526,17 @@ static lkl_ulong_t shared_mem_size;
 static void shmem_init(lkl_ulong_t size)
 {
 	int rwx = 00700;
+	int __attribute__((unused)) ret;
 	char lkl_shmem_id[NAME_MAX];
 
 	snprintf(lkl_shmem_id, sizeof(lkl_shmem_id), "/lkl_phys_mem_%d", getpid());
 	shared_mem_fd = shm_open(lkl_shmem_id, O_RDWR | O_CREAT, rwx);
 	assert(shared_mem_fd >= 0);
+	ret = shm_unlink(lkl_shmem_id);
+	assert(ret == 0);
 	shared_mem_size = size;
-	assert(ftruncate(shared_mem_fd, shared_mem_size) == 0);
+	ret = ftruncate(shared_mem_fd, shared_mem_size);
+	assert(ret == 0);
 }
 
 static void *lkl_shmem_mmap(void *addr, lkl_ulong_t pg_off,
@@ -545,6 +549,14 @@ static void *lkl_shmem_mmap(void *addr, lkl_ulong_t pg_off,
 	if (ret == MAP_FAILED)
 		return NULL;
 	return ret;
+}
+
+static void shmem_cleanup(void)
+{
+	if (shared_mem_fd >= 0) {
+		close(shared_mem_fd);
+		shared_mem_fd = -1;
+	}
 }
 #endif // LKL_HOST_CONFIG_MMU
 
@@ -611,6 +623,7 @@ struct lkl_host_operations lkl_host_ops = {
 #ifdef LKL_HOST_CONFIG_MMU
 	.shmem_init = shmem_init,
 	.shmem_mmap = lkl_shmem_mmap,
+	.shmem_cleanup = shmem_cleanup,
 #endif
 #ifdef LKL_HOST_CONFIG_VFIO_PCI
 	.pci_ops = &vfio_pci_ops,
