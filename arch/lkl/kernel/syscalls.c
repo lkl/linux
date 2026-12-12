@@ -20,6 +20,7 @@ static asmlinkage long sys_virtio_mmio_device_add(long base, long size,
 						  unsigned int irq);
 
 static asmlinkage long sys_new_thread_group_leader(void);
+static asmlinkage long sys_virtio_mmio_device_remove(unsigned long base);
 
 typedef long (*syscall_handler_t)(long arg1, ...);
 
@@ -256,6 +257,31 @@ exit_device_put:
 	return ret;
 }
 
+static int match_virtio_mmio(struct device *dev, const void *data)
+{
+	struct platform_device *pdev = to_platform_device(dev);
+	struct resource *res;
+
+	if (strcmp(pdev->name, "virtio-mmio"))
+		return 0;
+
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	return res && res->start == *(const unsigned long *)data;
+}
+
+SYSCALL_DEFINE1(virtio_mmio_device_remove, unsigned long, base)
+{
+	struct device *dev;
+
+	/* Boot and hotplug devices share the same MMIO address space. */
+	dev = bus_find_device(&platform_bus_type, NULL, &base, match_virtio_mmio);
+	if (!dev)
+		return -ENODEV;
+
+	platform_device_unregister(to_platform_device(dev));
+	put_device(dev);
+	return 0;
+}
 
 SYSCALL_DEFINE0(new_thread_group_leader)
 {
