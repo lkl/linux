@@ -138,20 +138,32 @@ int show_interrupts(struct seq_file *p, void *v)
 
 int lkl_get_free_irq(const char *user)
 {
+	bool running = lkl_is_running();
 	int i;
 	int ret = -EBUSY;
+
+	/* Host hotplug can race timer IRQs while resetting the descriptor. */
+	if (running) {
+		int err = lkl_cpu_get();
+
+		if (err < 0)
+			return err;
+	}
 
 	/* 0 is not a valid IRQ */
 	for (i = 1; i < NR_IRQS; i++) {
 		if (!irqs[i].user) {
 			irqs[i].user = user;
-			if (lkl_is_running())
+			if (running)
 				irq_set_chip_and_handler(i, &dummy_irq_chip,
 							 handle_simple_irq);
 			ret = i;
 			break;
 		}
 	}
+
+	if (running)
+		lkl_cpu_put();
 
 	return ret;
 }
