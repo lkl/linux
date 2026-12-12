@@ -76,19 +76,49 @@ static void mutex_free(struct lkl_mutex *_mutex)
 	free(_mutex);
 }
 
+struct nt_thread {
+	HANDLE handle;
+	void (*fn)(void *arg);
+	void *arg;
+};
+
+static _Thread_local struct nt_thread *self;
+
+static DWORD WINAPI thread_start(void *arg)
+{
+	struct nt_thread *thread = arg;
+
+	self = thread;
+	thread->fn(thread->arg);
+	return 0;
+}
+
 static lkl_thread_t thread_create(void (*fn)(void *), void *arg)
 {
-	DWORD WINAPI (*win_fn)(LPVOID arg) = (DWORD WINAPI (*)(LPVOID))fn;
-	HANDLE h = CreateThread(NULL, 0, win_fn, arg, 0, NULL);
+	struct nt_thread *thread = malloc(sizeof(*thread));
 
-	if (!h)
+	if (!thread)
 		return 0;
+	thread->fn = fn;
+	thread->arg = arg;
+	thread->handle = CreateThread(NULL, 0, thread_start, thread,
+				      CREATE_SUSPENDED, NULL);
+	if (!thread->handle) {
+		free(thread);
+		return 0;
+	}
 
-	return GetThreadId(h);
+	ResumeThread(thread->handle);
+	return (lkl_thread_t)thread;
 }
 
 static void thread_detach(void)
 {
+	if (self) {
+		CloseHandle(self->handle);
+		free(self);
+		self = NULL;
+	}
 }
 
 static void thread_exit(void)
@@ -98,25 +128,18 @@ static void thread_exit(void)
 
 static int thread_join(lkl_thread_t tid)
 {
-	int ret;
-	HANDLE *h;
+	struct nt_thread *thread = (struct nt_thread *)tid;
+	DWORD ret = WaitForSingleObject(thread->handle, INFINITE);
 
-	h = OpenThread(SYNCHRONIZE, FALSE, tid);
-	if (!h)
-		lkl_printf("%s: can't get thread handle\n", __func__);
-
-	ret = WaitForSingleObject(h, INFINITE);
-	if (ret)
-		lkl_printf("%s: %d\n", __func__, ret);
-
-	CloseHandle(h);
-
-	return ret ? -1 : 0;
+	CloseHandle(thread->handle);
+	free(thread);
+	return ret == WAIT_OBJECT_0 ? 0 : -1;
 }
 
 static lkl_thread_t thread_self(void)
 {
-	return GetThreadId(GetCurrentThread());
+	/* External host threads need an identity but are never joined. */
+	return self ? (lkl_thread_t)self : (lkl_thread_t)&self;
 }
 
 static int thread_equal(lkl_thread_t a, lkl_thread_t b)

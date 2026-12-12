@@ -90,8 +90,7 @@ enum lkl_prot {
  *
  * @thread_create - create a new thread and run f(arg) in its context; returns a
  * thread handle or 0 if the thread could not be created
- * @thread_detach - on POSIX systems, free up resources held by
- * pthreads. Noop on Win32.
+ * @thread_detach - release resources for the calling thread without joining it.
  * @thread_exit - terminates the current thread
  * @thread_join - wait for the given thread to terminate. Returns 0
  * for success, -1 otherwise
