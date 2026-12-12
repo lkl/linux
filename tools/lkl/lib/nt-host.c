@@ -193,58 +193,56 @@ static unsigned long long time_ns(void)
 }
 
 struct timer {
-	HANDLE queue;
+	PTP_TIMER timer;
 	void (*callback)(void);
 };
 
+static void CALLBACK timer_callback(PTP_CALLBACK_INSTANCE instance, void *arg,
+				    PTP_TIMER timer)
+{
+	struct timer *t = arg;
+
+	t->callback();
+}
+
 static void *timer_alloc(void (*fn)(void))
 {
-	struct timer *t;
+	struct timer *t = malloc(sizeof(*t));
 
-	t = malloc(sizeof(*t));
 	if (!t)
 		return NULL;
 
-	t->queue = CreateTimerQueue();
-	if (!t->queue) {
+	t->callback = fn;
+	t->timer = CreateThreadpoolTimer(timer_callback, t, NULL);
+	if (!t->timer) {
 		free(t);
 		return NULL;
 	}
 
-	t->callback = fn;
-
 	return t;
-}
-
-static void CALLBACK timer_callback(void *arg, BOOLEAN TimerOrWaitFired)
-{
-	struct timer *t = (struct timer *)arg;
-
-	if (TimerOrWaitFired)
-		t->callback();
 }
 
 static int timer_set_oneshot(void *timer, lkl_ulong_t ns)
 {
-	struct timer *t = (struct timer *)timer;
-	HANDLE tmp;
-	unsigned long ms = ns / 1000000 + !!(ns % 1000000);
+	struct timer *t = timer;
+	LARGE_INTEGER due;
+	FILETIME time;
 
-	if (ms >= INFINITE)
-		ms = INFINITE - 1;
-
-	return !CreateTimerQueueTimer(&tmp, t->queue, timer_callback, t,
-				      ms, 0, 0);
+	/* Negative times are relative, in units of 100 ns. */
+	due.QuadPart = -((LONGLONG)(ns / 100) + !!(ns % 100));
+	time.dwLowDateTime = due.LowPart;
+	time.dwHighDateTime = due.HighPart;
+	SetThreadpoolTimer(t->timer, &time, 0, 0);
+	return 0;
 }
 
 static void timer_free(void *timer)
 {
-	struct timer *t = (struct timer *)timer;
-	HANDLE completion;
+	struct timer *t = timer;
 
-	completion = CreateEvent(NULL, FALSE, FALSE, NULL);
-	DeleteTimerQueueEx(t->queue, completion);
-	WaitForSingleObject(completion, INFINITE);
+	SetThreadpoolTimer(t->timer, NULL, 0, 0);
+	WaitForThreadpoolTimerCallbacks(t->timer, TRUE);
+	CloseThreadpoolTimer(t->timer);
 	free(t);
 }
 
