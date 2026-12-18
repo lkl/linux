@@ -4,8 +4,10 @@
 /* we encode our own __ro_after_init section */
 #define RO_AFTER_INIT_DATA
 
-#ifdef __MINGW32__
+#if defined(__MINGW32__) || defined(__CYGWIN__)
 #define RODATA_SECTION .rdata
+#else
+#define RODATA_SECTION .rodata
 #endif
 
 #include <asm-generic/vmlinux.lds.h>
@@ -15,12 +17,14 @@
  * __end_rodata, which is moved into the .rodata section. This ensures
  * __start_rodata and __end_rodata aren't relocated (when the final binary is
  * linked) in a way that causes bogus is_kernel_rodata() return values.
+ * RODATA_SECTION is also used instead of hardcoded ".rodata", as MinGW/PE uses
+ * ".rdata" instead.
  */
 #define LKL_RO_DATA(align)						\
 	. = ALIGN((align));						\
-	.rodata           : AT(ADDR(.rodata) - LOAD_OFFSET) {		\
+	RODATA_SECTION : AT(ADDR(RODATA_SECTION) - LOAD_OFFSET) {	\
 		__start_rodata = .;					\
-		*(.rodata) *(.rodata.*) *(.data.rel.ro*)		\
+		*(.rodata) *(.rodata.*) *(.rdata) *(.rdata.*) *(.rdata$*) *(.data.rel.ro*) \
 		SCHED_DATA						\
 		RO_AFTER_INIT_DATA	/* Read only after init */	\
 		. = ALIGN(8);						\
