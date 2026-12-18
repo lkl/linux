@@ -55,7 +55,7 @@ SECTIONS
 	__init_end = .;
 
 	_sdata = .;
-	RO_DATA(PAGE_SIZE)
+	LKL_RO_DATA(PAGE_SIZE)
 	RW_DATA(L1_CACHE_BYTES, PAGE_SIZE, THREAD_SIZE)
 	_edata = .;
 
