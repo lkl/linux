@@ -78,9 +78,12 @@ static inline void virtio_set_avail_event(struct virtio_queue *q, uint16_t val)
 
 static inline void virtio_deliver_irq(struct virtio_dev *dev)
 {
-	dev->int_status |= VIRTIO_MMIO_INT_VRING;
-	/* Make sure all memory writes before are visible to the driver. */
-	__sync_synchronize();
+	/*
+	 * Atomic against the driver's InterruptACK, and a release of the used
+	 * ring written before: a driver whose ACK sees this bit also sees the
+	 * used index (there is no barrier between them otherwise).
+	 */
+	__atomic_fetch_or(&dev->int_status, VIRTIO_MMIO_INT_VRING, __ATOMIC_SEQ_CST);
 	lkl_trigger_irq(dev->irq);
 }
 
@@ -383,7 +386,7 @@ static int virtio_read(void *data, int offset, void *res, int size)
 		val = dev->queue[dev->queue_sel].ready;
 		break;
 	case VIRTIO_MMIO_INTERRUPT_STATUS:
-		val = dev->int_status;
+		val = __atomic_load_n(&dev->int_status, __ATOMIC_SEQ_CST);
 		break;
 	case VIRTIO_MMIO_STATUS:
 		val = dev->status;
@@ -474,7 +477,16 @@ static int virtio_write(void *data, int offset, void *res, int size)
 		virtio_process_queue(dev, val);
 		break;
 	case VIRTIO_MMIO_INTERRUPT_ACK:
-		dev->int_status = 0;
+		/*
+		 * Clear only the events the driver acknowledges (VIRTIO 1.2,
+		 * 4.2.2 and 4.2.2.1), atomically against the device setting
+		 * new ones, and order the driver's later loads (vm_interrupt
+		 * checks the rings after this write) after it: this MMIO
+		 * access is a plain call, not a trap that serializes the CPU.
+		 * Otherwise an answer whose bit is set between the driver's
+		 * read of InterruptStatus and this write can be lost.
+		 */
+		__atomic_fetch_and(&dev->int_status, ~val, __ATOMIC_SEQ_CST);
 		break;
 	case VIRTIO_MMIO_STATUS:
 		set_status(dev, val);
