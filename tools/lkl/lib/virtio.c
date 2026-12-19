@@ -524,7 +524,7 @@ int virtio_dev_setup(struct virtio_dev *dev, int queues, int num_max)
 	int avail, mmio_size;
 	int i;
 	int num_bytes;
-	int ret;
+	int ret = -LKL_ENOMEM;
 
 	dev->irq = lkl_get_free_irq("virtio");
 	if (dev->irq < 0)
@@ -535,7 +535,7 @@ int virtio_dev_setup(struct virtio_dev *dev, int queues, int num_max)
 		BIT(LKL_VIRTIO_RING_F_EVENT_IDX);
 	dev->queue = lkl_host_ops.mem_alloc(qsize);
 	if (!dev->queue)
-		return -LKL_ENOMEM;
+		goto out_put_irq;
 
 	memset(dev->queue, 0, qsize);
 	for (i = 0; i < queues; i++)
@@ -543,21 +543,15 @@ int virtio_dev_setup(struct virtio_dev *dev, int queues, int num_max)
 
 	mmio_size = VIRTIO_MMIO_CONFIG + dev->config_len;
 	dev->base = register_iomem(dev, mmio_size, &virtio_ops);
-	if (!dev->base) {
-		lkl_host_ops.mem_free(dev->queue);
-		return -LKL_ENOMEM;
-	}
+	if (!dev->base)
+		goto out_free_queue;
 
 	if (!lkl_is_running()) {
 		avail = sizeof(lkl_virtio_devs) - (devs - lkl_virtio_devs);
 		num_bytes = snprintf(devs, avail, " virtio_mmio.device=%d@0x%"PRIxPTR":%d",
 				     mmio_size, (uintptr_t) dev->base, dev->irq);
-		if (num_bytes < 0 || num_bytes >= avail) {
-			lkl_put_irq(dev->irq, "virtio");
-			unregister_iomem(dev->base);
-			lkl_host_ops.mem_free(dev->queue);
-			return -LKL_ENOMEM;
-		}
+		if (num_bytes < 0 || num_bytes >= avail)
+			goto out_unregister_iomem;
 		devs += num_bytes;
 		dev->virtio_mmio_id = lkl_num_virtio_boot_devs++;
 	} else {
@@ -566,56 +560,32 @@ int virtio_dev_setup(struct virtio_dev *dev, int queues, int num_max)
 						   dev->irq);
 		if (ret < 0) {
 			lkl_printf("can't register mmio device\n");
-			return -1;
+			goto out_unregister_iomem;
 		}
 		dev->virtio_mmio_id = lkl_num_virtio_boot_devs + ret;
 	}
 
 	return 0;
+
+out_unregister_iomem:
+	unregister_iomem(dev->base);
+out_free_queue:
+	lkl_host_ops.mem_free(dev->queue);
+out_put_irq:
+	lkl_put_irq(dev->irq, "virtio");
+	return ret;
 }
 
 int virtio_dev_cleanup(struct virtio_dev *dev)
 {
-	char devname[100];
-	lkl_long_t fd, ret;
-	lkl_long_t mount_ret;
+	if (lkl_is_running()) {
+		lkl_long_t ret;
 
-	if (!lkl_is_running())
-		goto skip_unbind;
-
-	mount_ret = lkl_mount_fs("sysfs");
-	if (mount_ret < 0)
-		return mount_ret;
-
-	if (dev->virtio_mmio_id >= virtio_get_num_bootdevs())
-		ret = snprintf(devname, sizeof(devname), "virtio-mmio.%d.auto",
-			       dev->virtio_mmio_id - virtio_get_num_bootdevs());
-	else
-		ret = snprintf(devname, sizeof(devname), "virtio-mmio.%d",
-			       dev->virtio_mmio_id);
-	if (ret < 0 || (size_t) ret >= sizeof(devname))
-		return -LKL_ENOMEM;
-
-	fd = lkl_sys_open("/sysfs/bus/platform/drivers/virtio-mmio/unbind",
-			  LKL_O_WRONLY, 0);
-	if (fd < 0)
-		return fd;
-
-	ret = lkl_sys_write(fd, devname, strlen(devname));
-	if (ret < 0)
-		return ret;
-
-	ret = lkl_sys_close(fd);
-	if (ret < 0)
-		return ret;
-
-	if (mount_ret == 0) {
-		ret = lkl_sys_umount("/sysfs", 0);
+		ret = lkl_sys_virtio_mmio_device_remove((lkl_ulong_t)dev->base);
 		if (ret < 0)
 			return ret;
 	}
 
-skip_unbind:
 	lkl_put_irq(dev->irq, "virtio");
 	unregister_iomem(dev->base);
 	lkl_host_ops.mem_free(dev->queue);
