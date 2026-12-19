@@ -53,7 +53,7 @@ void setup_thread_stack(struct task_struct *p, struct task_struct *org)
 
 static void kill_thread(struct thread_info *ti)
 {
-	if (!test_ti_thread_flag(ti, TIF_HOST_THREAD)) {
+	if (ti->tid && !test_ti_thread_flag(ti, TIF_HOST_THREAD)) {
 		ti->dead = true;
 		lkl_ops->sem_up(ti->sched_sem);
 		lkl_ops->thread_join(ti->tid);

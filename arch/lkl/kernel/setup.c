@@ -192,6 +192,9 @@ static int lkl_run_init(struct linux_binprm *bprm)
 
 	syscalls_init();
 
+	/* The host takes over this task; nobody will join its old thread. */
+	if (lkl_ops->thread_detach)
+		lkl_ops->thread_detach();
 	lkl_ops->sem_up(init_sem);
 	lkl_ops->thread_exit();
 

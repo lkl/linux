@@ -76,19 +76,49 @@ static void mutex_free(struct lkl_mutex *_mutex)
 	free(_mutex);
 }
 
+struct nt_thread {
+	HANDLE handle;
+	void (*fn)(void *arg);
+	void *arg;
+};
+
+static _Thread_local struct nt_thread *self;
+
+static DWORD WINAPI thread_start(void *arg)
+{
+	struct nt_thread *thread = arg;
+
+	self = thread;
+	thread->fn(thread->arg);
+	return 0;
+}
+
 static lkl_thread_t thread_create(void (*fn)(void *), void *arg)
 {
-	DWORD WINAPI (*win_fn)(LPVOID arg) = (DWORD WINAPI (*)(LPVOID))fn;
-	HANDLE h = CreateThread(NULL, 0, win_fn, arg, 0, NULL);
+	struct nt_thread *thread = malloc(sizeof(*thread));
 
-	if (!h)
+	if (!thread)
 		return 0;
+	thread->fn = fn;
+	thread->arg = arg;
+	thread->handle = CreateThread(NULL, 0, thread_start, thread,
+				      CREATE_SUSPENDED, NULL);
+	if (!thread->handle) {
+		free(thread);
+		return 0;
+	}
 
-	return GetThreadId(h);
+	ResumeThread(thread->handle);
+	return (lkl_thread_t)thread;
 }
 
 static void thread_detach(void)
 {
+	if (self) {
+		CloseHandle(self->handle);
+		free(self);
+		self = NULL;
+	}
 }
 
 static void thread_exit(void)
@@ -98,25 +128,18 @@ static void thread_exit(void)
 
 static int thread_join(lkl_thread_t tid)
 {
-	int ret;
-	HANDLE *h;
+	struct nt_thread *thread = (struct nt_thread *)tid;
+	DWORD ret = WaitForSingleObject(thread->handle, INFINITE);
 
-	h = OpenThread(SYNCHRONIZE, FALSE, tid);
-	if (!h)
-		lkl_printf("%s: can't get thread handle\n", __func__);
-
-	ret = WaitForSingleObject(h, INFINITE);
-	if (ret)
-		lkl_printf("%s: %d\n", __func__, ret);
-
-	CloseHandle(h);
-
-	return ret ? -1 : 0;
+	CloseHandle(thread->handle);
+	free(thread);
+	return ret == WAIT_OBJECT_0 ? 0 : -1;
 }
 
 static lkl_thread_t thread_self(void)
 {
-	return GetThreadId(GetCurrentThread());
+	/* External host threads need an identity but are never joined. */
+	return self ? (lkl_thread_t)self : (lkl_thread_t)&self;
 }
 
 static int thread_equal(lkl_thread_t a, lkl_thread_t b)
@@ -170,58 +193,56 @@ static unsigned long long time_ns(void)
 }
 
 struct timer {
-	HANDLE queue;
+	PTP_TIMER timer;
 	void (*callback)(void);
 };
 
+static void CALLBACK timer_callback(PTP_CALLBACK_INSTANCE instance, void *arg,
+				    PTP_TIMER timer)
+{
+	struct timer *t = arg;
+
+	t->callback();
+}
+
 static void *timer_alloc(void (*fn)(void))
 {
-	struct timer *t;
+	struct timer *t = malloc(sizeof(*t));
 
-	t = malloc(sizeof(*t));
 	if (!t)
 		return NULL;
 
-	t->queue = CreateTimerQueue();
-	if (!t->queue) {
+	t->callback = fn;
+	t->timer = CreateThreadpoolTimer(timer_callback, t, NULL);
+	if (!t->timer) {
 		free(t);
 		return NULL;
 	}
 
-	t->callback = fn;
-
 	return t;
-}
-
-static void CALLBACK timer_callback(void *arg, BOOLEAN TimerOrWaitFired)
-{
-	struct timer *t = (struct timer *)arg;
-
-	if (TimerOrWaitFired)
-		t->callback();
 }
 
 static int timer_set_oneshot(void *timer, lkl_ulong_t ns)
 {
-	struct timer *t = (struct timer *)timer;
-	HANDLE tmp;
-	unsigned long ms = ns / 1000000 + !!(ns % 1000000);
+	struct timer *t = timer;
+	LARGE_INTEGER due;
+	FILETIME time;
 
-	if (ms >= INFINITE)
-		ms = INFINITE - 1;
-
-	return !CreateTimerQueueTimer(&tmp, t->queue, timer_callback, t,
-				      ms, 0, 0);
+	/* Negative times are relative, in units of 100 ns. */
+	due.QuadPart = -((LONGLONG)(ns / 100) + !!(ns % 100));
+	time.dwLowDateTime = due.LowPart;
+	time.dwHighDateTime = due.HighPart;
+	SetThreadpoolTimer(t->timer, &time, 0, 0);
+	return 0;
 }
 
 static void timer_free(void *timer)
 {
-	struct timer *t = (struct timer *)timer;
-	HANDLE completion;
+	struct timer *t = timer;
 
-	completion = CreateEvent(NULL, FALSE, FALSE, NULL);
-	DeleteTimerQueueEx(t->queue, completion);
-	WaitForSingleObject(completion, INFINITE);
+	SetThreadpoolTimer(t->timer, NULL, 0, 0);
+	WaitForThreadpoolTimerCallbacks(t->timer, TRUE);
+	CloseThreadpoolTimer(t->timer);
 	free(t);
 }
 
