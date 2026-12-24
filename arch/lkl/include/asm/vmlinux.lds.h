@@ -24,7 +24,7 @@
 	. = ALIGN((align));						\
 	RODATA_SECTION : AT(ADDR(RODATA_SECTION) - LOAD_OFFSET) {	\
 		__start_rodata = .;					\
-		*(.rodata) *(.rodata.*) *(.rdata) *(.rdata.*) *(.rdata$*) *(.data.rel.ro*) \
+		*(.rodata) *(.rodata.*) *(.rdata) *(.rdata.*) *(.data.rel.ro*) \
 		SCHED_DATA						\
 		RO_AFTER_INIT_DATA	/* Read only after init */	\
 		. = ALIGN(8);						\
