@@ -147,6 +147,12 @@ void virtio_req_complete(struct virtio_req *req, uint32_t len)
 	q->last_avail_idx = avail_idx;
 
 	/*
+	 * Make sure the used->idx store is visible before loading avail->idx
+	 * and used_event. Pairs with virtio_mb() in virtqueue_poll().
+	 */
+	__sync_synchronize();
+
+	/*
 	 * Triggers the irq whenever there is no available buffer.
 	 */
 	if (q->last_avail_idx == le16toh(q->avail->idx))
@@ -317,8 +323,15 @@ void virtio_process_queue(struct virtio_dev *dev, uint32_t qidx)
 		__sync_synchronize();
 		if (virtio_process_one(dev, qidx) < 0)
 			break;
-		if (q->last_avail_idx == le16toh(q->avail->idx))
+		if (q->last_avail_idx == le16toh(q->avail->idx)) {
 			virtio_set_avail_event(q, q->avail->idx);
+			/*
+			 * Make sure the avail_event store is visible before
+			 * loading avail->idx again. Pairs with virtio_mb() in
+			 * virtqueue_kick_prepare().
+			 */
+			__sync_synchronize();
+		}
 	}
 
 	if (dev->ops->release_queue)
