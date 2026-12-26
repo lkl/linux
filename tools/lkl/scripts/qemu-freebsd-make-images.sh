@@ -13,6 +13,7 @@ ssh_pwauth: true
 packages:
   - sudo
   - fusefs-libs3
+  - argp-standalone
 
 users:
   - name: lkl
