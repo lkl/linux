@@ -9,6 +9,7 @@
 //#define DEBUG
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 #include <errno.h>
@@ -76,17 +77,18 @@ static int dpdk_net_tx_prep(struct rte_mbuf *rm,
 
 	if ((ptype & RTE_PTYPE_L4_MASK) == RTE_PTYPE_L4_TCP) {
 		if ((ptype & RTE_PTYPE_L3_MASK) == RTE_PTYPE_L3_IPV4)
-			rm->ol_flags = PKT_TX_IPV4;
+			rm->ol_flags = RTE_MBUF_F_TX_IPV4;
 		else if ((ptype & RTE_PTYPE_L3_MASK) == RTE_PTYPE_L3_IPV6)
-			rm->ol_flags = PKT_TX_IPV6;
+			rm->ol_flags = RTE_MBUF_F_TX_IPV6;
 
-		rm->ol_flags |= PKT_TX_TCP_CKSUM;
+		rm->ol_flags |= RTE_MBUF_F_TX_TCP_CKSUM;
 		rm->tso_segsz = header->gso_size;
 		/* TSO case */
 		if (header->gso_type == LKL_VIRTIO_NET_HDR_GSO_TCPV4)
-			rm->ol_flags |= (PKT_TX_TCP_SEG | PKT_TX_IP_CKSUM);
+			rm->ol_flags |= (RTE_MBUF_F_TX_TCP_SEG |
+					 RTE_MBUF_F_TX_IP_CKSUM);
 		else if (header->gso_type == LKL_VIRTIO_NET_HDR_GSO_TCPV6)
-			rm->ol_flags |= PKT_TX_TCP_SEG;
+			rm->ol_flags |= RTE_MBUF_F_TX_TCP_SEG;
 	}
 
 	return sizeof(struct lkl_virtio_net_hdr_v1);
@@ -214,7 +216,7 @@ end:
 	header->flags = LKL_VIRTIO_NET_HDR_F_DATA_VALID;
 	rte_eth_dev_get_mtu(nd_dpdk->portid, &mtu);
 
-	if (read > (mtu + sizeof(struct ether_hdr)
+	if (read > (mtu + sizeof(struct rte_ether_hdr)
 		    + sizeof(struct lkl_virtio_net_hdr_v1))) {
 		struct rte_net_hdr_lens hdr_lens;
 		uint32_t ptype;
@@ -402,8 +404,7 @@ struct lkl_netdev *lkl_netdev_dpdk_create(const char *ifparams, int offload,
 	if (offload & (BIT(LKL_VIRTIO_NET_F_GUEST_TSO4) |
 			BIT(LKL_VIRTIO_NET_F_GUEST_TSO6) |
 			BIT(LKL_VIRTIO_NET_F_MRG_RXBUF))) {
-		portconf.rxmode.enable_lro = 1;
-		portconf.rxmode.hw_strip_crc = 1;
+		portconf.rxmode.offloads |= RTE_ETH_RX_OFFLOAD_TCP_LRO;
 	}
 
 	ret = rte_eth_dev_configure(nd->portid, NUMQUEUE, NUMQUEUE,
@@ -414,7 +415,12 @@ struct lkl_netdev *lkl_netdev_dpdk_create(const char *ifparams, int offload,
 		return NULL;
 	}
 
-	rte_eth_dev_info_get(nd->portid, &dev_info);
+	ret = rte_eth_dev_info_get(nd->portid, &dev_info);
+	if (ret < 0) {
+		lkl_printf("dpdk: failed to get device info\n");
+		free(nd);
+		return NULL;
+	}
 
 	ret = rte_eth_rx_queue_setup(nd->portid, 0, NUMDESC, 0,
 				     &dev_info.default_rxconf, nd->rxpool);
@@ -423,12 +429,6 @@ struct lkl_netdev *lkl_netdev_dpdk_create(const char *ifparams, int offload,
 		free(nd);
 		return NULL;
 	}
-
-	dev_info.default_txconf.txq_flags = 0;
-
-	dev_info.default_txconf.txq_flags |= ETH_TXQ_FLAGS_NOXSUMSCTP;
-	dev_info.default_txconf.txq_flags |= ETH_TXQ_FLAGS_NOVLANOFFL;
-
 
 	ret = rte_eth_tx_queue_setup(nd->portid, 0, NUMDESC, 0,
 				     &dev_info.default_txconf);
@@ -449,7 +449,7 @@ struct lkl_netdev *lkl_netdev_dpdk_create(const char *ifparams, int offload,
 	}
 
 	if (mac) {
-		rte_eth_macaddr_get(nd->portid, (struct ether_addr *)mac);
+		rte_eth_macaddr_get(nd->portid, (struct rte_ether_addr *)mac);
 		lkl_printf("Port %d: %02x:%02x:%02x:%02x:%02x:%02x\n",
 			   nd->portid,
 			   mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
@@ -457,11 +457,11 @@ struct lkl_netdev *lkl_netdev_dpdk_create(const char *ifparams, int offload,
 
 	rte_eth_dev_set_link_up(nd->portid);
 
-	rte_eth_link_get(nd->portid, &link);
-	if (!link.link_status) {
+	ret = rte_eth_link_get(nd->portid, &link);
+	if (ret < 0 || !link.link_status) {
 		fprintf(stderr, "dpdk: interface state is down\n");
-		rte_eth_link_get(nd->portid, &link);
-		if (!link.link_status) {
+		ret = rte_eth_link_get(nd->portid, &link);
+		if (ret < 0 || !link.link_status) {
 			fprintf(stderr,
 				"dpdk: interface state is down.. Giving up.\n");
 			return NULL;
