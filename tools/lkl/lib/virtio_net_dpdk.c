@@ -114,6 +114,8 @@ static int dpdk_net_tx(struct lkl_netdev *nd, struct iovec *iov, int cnt)
 	 * MEMPOOL_CACHE_SZ to 0.
 	 */
 	rm = rte_pktmbuf_alloc(nd_dpdk->txpool);
+	if (!rm)
+		return -1;
 
 	for (i = 0; i < cnt; i++) {
 		data = iov[i].iov_base;
@@ -151,9 +153,9 @@ static int dpdk_net_tx(struct lkl_netdev *nd, struct iovec *iov, int cnt)
 	if (rte_eth_tx_prepare(nd_dpdk->portid, 0, &rm, 1) != 1)
 		lkl_printf("tx_prep failed\n");
 
-	rte_eth_tx_burst(nd_dpdk->portid, 0, &rm, 1);
-
-	rte_pktmbuf_free(rm);
+	/* on success the PMD owns rm and frees it on TX completion */
+	if (rte_eth_tx_burst(nd_dpdk->portid, 0, &rm, 1) != 1)
+		rte_pktmbuf_free(rm);
 	return sent;
 }
 
