@@ -75,7 +75,13 @@ static int dpdk_net_tx_prep(struct rte_mbuf *rm,
 	rm->l3_len = hdr_lens.l3_len;
 	rm->l4_len = hdr_lens.l4_len; // including tcp opts
 
-	if ((ptype & RTE_PTYPE_L4_MASK) == RTE_PTYPE_L4_TCP) {
+	/*
+	 * Only a packet the guest left with a partial checksum needs the
+	 * offload; the others carry a complete one, which a PMD's
+	 * tx_prepare may overwrite with the pseudo-header sum.
+	 */
+	if (header->flags & LKL_VIRTIO_NET_HDR_F_NEEDS_CSUM &&
+	    (ptype & RTE_PTYPE_L4_MASK) == RTE_PTYPE_L4_TCP) {
 		if ((ptype & RTE_PTYPE_L3_MASK) == RTE_PTYPE_L3_IPV4)
 			rm->ol_flags = RTE_MBUF_F_TX_IPV4;
 		else if ((ptype & RTE_PTYPE_L3_MASK) == RTE_PTYPE_L3_IPV6)
@@ -408,6 +414,19 @@ struct lkl_netdev *lkl_netdev_dpdk_create(const char *ifparams, int offload,
 			BIT(LKL_VIRTIO_NET_F_MRG_RXBUF))) {
 		portconf.rxmode.offloads |= RTE_ETH_RX_OFFLOAD_TCP_LRO;
 	}
+
+	/*
+	 * TX offloads dpdk_net_tx_prep() may request. Without CSUM/HOST_TSO*
+	 * the guest computes checksums itself and none is needed; with them,
+	 * rte_eth_dev_configure() fails if the port cannot do them.
+	 */
+	if (offload & BIT(LKL_VIRTIO_NET_F_CSUM))
+		portconf.txmode.offloads |= RTE_ETH_TX_OFFLOAD_TCP_CKSUM;
+	if (offload & BIT(LKL_VIRTIO_NET_F_HOST_TSO4))
+		portconf.txmode.offloads |= RTE_ETH_TX_OFFLOAD_TCP_TSO |
+					    RTE_ETH_TX_OFFLOAD_IPV4_CKSUM;
+	if (offload & BIT(LKL_VIRTIO_NET_F_HOST_TSO6))
+		portconf.txmode.offloads |= RTE_ETH_TX_OFFLOAD_TCP_TSO;
 
 	ret = rte_eth_dev_configure(nd->portid, NUMQUEUE, NUMQUEUE,
 				    &portconf);
