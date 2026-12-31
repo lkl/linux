@@ -42,7 +42,7 @@ void* register_iomem(void *data, int size, const struct lkl_iomem_ops *ops)
 
 void unregister_iomem(void *base)
 {
-	unsigned int index = IOMEM_ADDR_TO_INDEX(base);
+	uintptr_t index = IOMEM_ADDR_TO_INDEX(base);
 
 	if (index >= MAX_IOMEM_REGIONS) {
 		lkl_printf("%s: invalid iomem_addr %p\n", __func__, base);
@@ -53,30 +53,35 @@ void unregister_iomem(void *base)
 	iomem_regions[index].ops = NULL;
 }
 
-void *lkl_ioremap(lkl_long_t addr, int size)
+static struct iomem_region *iomem_find(uintptr_t addr, int size)
 {
-	int index = IOMEM_ADDR_TO_INDEX(addr);
+	uintptr_t index = IOMEM_ADDR_TO_INDEX(addr);
 	int offset = IOMEM_ADDR_TO_OFFSET(addr);
-	struct iomem_region *iomem = &iomem_regions[index];
+	struct iomem_region *iomem;
 
 	if (index >= MAX_IOMEM_REGIONS)
 		return NULL;
 
-	if (iomem->ops && offset + size <= iomem->size)
-		return (void *)addr;
+	iomem = &iomem_regions[index];
+	if (!iomem->ops || size <= 0 || offset >= iomem->size ||
+	    size > iomem->size - offset)
+		return NULL;
 
-	return NULL;
+	return iomem;
+}
+
+void *lkl_ioremap(lkl_long_t addr, int size)
+{
+	return iomem_find(addr, size) ? (void *)addr : NULL;
 }
 
 int lkl_iomem_access(const volatile void *addr, void *res, int size, int write)
 {
-	int index = IOMEM_ADDR_TO_INDEX(addr);
-	struct iomem_region *iomem = &iomem_regions[index];
+	struct iomem_region *iomem = iomem_find((uintptr_t)addr, size);
 	int offset = IOMEM_ADDR_TO_OFFSET(addr);
 	int ret;
 
-	if (index > MAX_IOMEM_REGIONS || !iomem_regions[index].ops ||
-	    offset + size > iomem_regions[index].size)
+	if (!iomem)
 		return -1;
 
 	if (write)
